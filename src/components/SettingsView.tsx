@@ -1,5 +1,5 @@
-import { useRef } from 'react';
-import { Bell, Download, Globe, Lock, ShieldCheck, Upload } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Bell, Cloud, Download, Globe, Lock, ShieldCheck, Upload, UserCheck } from 'lucide-react';
 import { getStrings } from '../i18n';
 import type { AppSettings, Language } from '../types';
 
@@ -7,6 +7,8 @@ interface SettingsViewProps {
   settings: AppSettings;
   notesCount: number;
   notificationPermission: NotificationPermission | 'unsupported';
+  user: { displayName?: string | null; email?: string | null; photoURL?: string | null } | null;
+  isDriveSyncing: boolean;
   onChangeLanguage: (lang: Language) => void;
   onEnableNotifications: () => Promise<void>;
   onTestAlert: () => void;
@@ -14,6 +16,10 @@ interface SettingsViewProps {
   onDisablePin: () => void;
   onDownloadBackup: () => void;
   onRestoreBackupFile: (file: File) => Promise<void>;
+  onGoogleDriveSignIn: () => Promise<void>;
+  onGoogleDriveSignOut: () => Promise<void>;
+  onUploadToDrive: () => Promise<void>;
+  onRestoreFromDrive: () => Promise<void>;
 }
 
 const LANGUAGES: { id: Language; label: string; sub: string }[] = [
@@ -26,6 +32,8 @@ export function SettingsView({
   settings,
   notesCount,
   notificationPermission,
+  user,
+  isDriveSyncing,
   onChangeLanguage,
   onEnableNotifications,
   onTestAlert,
@@ -33,9 +41,14 @@ export function SettingsView({
   onDisablePin,
   onDownloadBackup,
   onRestoreBackupFile,
+  onGoogleDriveSignIn,
+  onGoogleDriveSignOut,
+  onUploadToDrive,
+  onRestoreFromDrive,
 }: SettingsViewProps) {
   const s = getStrings(settings.language);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -45,6 +58,95 @@ export function SettingsView({
         </h1>
         <p className="mt-1.5 text-sm sm:text-base text-[#50615B]">{s.settingsSub}</p>
       </div>
+
+      {/* Google Drive Cloud Integration Section */}
+      <section className="rounded-2xl bg-white border border-[#DCE3DF] p-5 space-y-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-[#E6F2EF] text-[#0F6B5D] flex items-center justify-center shrink-0">
+            <Cloud className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-[#14231F]">Google Drive Cloud Backup</h2>
+            <p className="text-sm text-[#50615B] mt-0.5">
+              Connect your Google account to automatically backup and sync your notes securely to Google Drive.
+            </p>
+          </div>
+        </div>
+
+        {user ? (
+          <div className="space-y-4 pt-2">
+            <div className="flex items-center gap-3 p-3.5 rounded-xl bg-[#F6F8F7] border border-[#DCE3DF]">
+              {user.photoURL ? (
+                <img src={user.photoURL} alt="" className="w-10 h-10 rounded-full object-cover" />
+              ) : (
+                <div className="w-10 h-10 rounded-full bg-[#0F6B5D] text-white flex items-center justify-center font-bold">
+                  {user.displayName?.[0] || 'U'}
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-bold text-[#14231F] truncate">{user.displayName || 'Google User'}</p>
+                <p className="text-xs text-[#50615B] truncate">{user.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void onGoogleDriveSignOut()}
+                className="min-h-[40px] px-3.5 rounded-xl bg-white border border-[#DCE3DF] text-xs font-semibold text-[#B9382C] hover:bg-[#FDF1F0] whitespace-nowrap"
+              >
+                Sign out
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                disabled={isDriveSyncing}
+                onClick={() => void onUploadToDrive()}
+                className="min-h-[46px] px-5 rounded-xl bg-[#0F6B5D] text-white text-sm font-semibold hover:bg-[#0B5247] disabled:opacity-50 transition-colors flex items-center gap-2 whitespace-nowrap"
+              >
+                <Cloud className="w-4 h-4" />
+                {isDriveSyncing ? 'Syncing...' : 'Backup to Google Drive'}
+              </button>
+              <button
+                type="button"
+                disabled={isDriveSyncing}
+                onClick={() => void onRestoreFromDrive()}
+                className="min-h-[46px] px-5 rounded-xl bg-[#EEF2F0] text-[#14231F] text-sm font-semibold hover:bg-[#DFE6E3] disabled:opacity-50 transition-colors flex items-center gap-2 whitespace-nowrap"
+              >
+                <Download className="w-4 h-4" />
+                Restore from Google Drive
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="pt-2">
+            {/* Official Google Sign-In Button */}
+            <button
+              type="button"
+              disabled={signingIn}
+              onClick={async () => {
+                try {
+                  setSigningIn(true);
+                  await onGoogleDriveSignIn();
+                } finally {
+                  setSigningIn(false);
+                }
+              }}
+              className="gsi-material-button relative inline-flex items-center justify-center min-h-[48px] px-5 rounded-xl border border-[#747775] bg-white text-[#1f1f1f] text-sm font-medium hover:bg-[#f8f9fa] active:bg-[#f1f3f4] transition-all disabled:opacity-60 shadow-xs cursor-pointer"
+            >
+              <div className="gsi-material-button-icon mr-3 flex items-center">
+                <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" className="w-5 h-5">
+                  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
+                  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
+                  <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
+                  <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
+                  <path fill="none" d="M0 0h48v48H0z"></path>
+                </svg>
+              </div>
+              <span className="gsi-material-button-contents">Sign in with Google</span>
+            </button>
+          </div>
+        )}
+      </section>
 
       {/* Language selector */}
       <section className="rounded-2xl bg-white border border-[#DCE3DF] p-5 space-y-4">

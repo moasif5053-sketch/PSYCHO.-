@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   BellRing,
   BookOpen,
@@ -26,6 +27,15 @@ import {
   parseLocalDateTime,
   toLocalDateTimeInput,
 } from './lib/dateUtils';
+import {
+  downloadDriveBackup,
+  driveSignOut,
+  getDriveAccessToken,
+  googleDriveSignIn,
+  initDriveAuth,
+  listDriveBackups,
+  uploadBackupToDrive,
+} from './lib/googleDriveAuth';
 import {
   bulkImportNotes,
   deleteNoteById,
@@ -78,6 +88,11 @@ export default function App() {
   const [qaHistory, setQaHistory] = useState<QaEntry[]>(() => loadQaHistory());
   const [activeTab, setActiveTab] = useState<TabId>('aaj');
 
+  // Google Drive Auth state
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [driveToken, setDriveToken] = useState<string | null>(null);
+  const [isDriveSyncing, setIsDriveSyncing] = useState(false);
+
   // Search & filter state
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<NoteCategory | 'all'>('all');
@@ -110,6 +125,105 @@ export default function App() {
       setLoadingNotes(false);
     });
   }, []);
+
+  // Initialize Google Drive Auth
+  useEffect(() => {
+    const unsubscribe = initDriveAuth(
+      (user, token) => {
+        setCurrentUser(user);
+        setDriveToken(token);
+      },
+      () => {
+        setCurrentUser(null);
+        setDriveToken(null);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  async function handleGoogleDriveSignIn() {
+    try {
+      const res = await googleDriveSignIn();
+      setCurrentUser(res.user);
+      setDriveToken(res.accessToken);
+      showToast(settings.language === 'hi' ? 'Google Drive से जुड़ गए' : 'Connected to Google Drive');
+    } catch (err) {
+      console.error(err);
+      showToast(
+        settings.language === 'hi'
+          ? 'Google Sign-In रद्द हो गया या ब्लॉक है।'
+          : 'Google Sign-in was cancelled or blocked.'
+      );
+    }
+  }
+
+  async function handleGoogleDriveSignOut() {
+    await driveSignOut();
+    setCurrentUser(null);
+    setDriveToken(null);
+    showToast(settings.language === 'hi' ? 'Google Drive से साइन आउट हो गए' : 'Signed out of Google Drive');
+  }
+
+  async function handleUploadToDrive() {
+    const token = driveToken || (await getDriveAccessToken());
+    if (!token) {
+      showToast(settings.language === 'hi' ? 'पहले Google Sign-In करें' : 'Please sign in with Google first');
+      return;
+    }
+    try {
+      setIsDriveSyncing(true);
+      const payload = {
+        app: 'Yaad Saathi',
+        exportedAt: new Date().toISOString(),
+        notes,
+      };
+      await uploadBackupToDrive(token, JSON.stringify(payload, null, 2));
+      updateSettings({ lastBackupAt: new Date().toISOString() });
+      showToast(settings.language === 'hi' ? 'Google Drive पर बैकअप सेव हो गया' : 'Backed up to Google Drive successfully');
+    } catch (err) {
+      console.error(err);
+      showToast(settings.language === 'hi' ? 'Google Drive बैकअप में त्रुटि' : 'Drive backup failed');
+    } finally {
+      setIsDriveSyncing(false);
+    }
+  }
+
+  async function handleRestoreFromDrive() {
+    const token = driveToken || (await getDriveAccessToken());
+    if (!token) {
+      showToast(settings.language === 'hi' ? 'पहले Google Sign-In करें' : 'Please sign in with Google first');
+      return;
+    }
+    try {
+      setIsDriveSyncing(true);
+      const files = await listDriveBackups(token);
+      if (files.length === 0) {
+        showToast(
+          settings.language === 'hi'
+            ? 'Google Drive पर कोई बैकअप फ़ाइल नहीं मिली'
+            : 'No backup files found in Google Drive'
+        );
+        return;
+      }
+      const latestFile = files[0];
+      const jsonStr = await downloadDriveBackup(token, latestFile.id);
+      const parsed = JSON.parse(jsonStr) as { notes?: YaadNote[] } | YaadNote[];
+      const incoming = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.notes) ? parsed.notes : null;
+      if (!incoming) {
+        showToast(s.restoreErrorToast);
+        return;
+      }
+      const count = await bulkImportNotes(incoming);
+      const refreshed = await loadAllNotes();
+      setNotes(sortNotes(refreshed));
+      showToast(s.restoreSuccessToast(count));
+    } catch (err) {
+      console.error(err);
+      showToast(s.restoreErrorToast);
+    } finally {
+      setIsDriveSyncing(false);
+    }
+  }
 
   function showToast(msg: string) {
     setToastMsg(msg);
@@ -174,7 +288,6 @@ export default function App() {
         const dt = parseLocalDateTime(note.reminderAt);
         if (!dt) continue;
         const diff = now - dt.getTime();
-        // Fire when due (within last 2 hours so we don't spam ancient tasks on reload)
         if (diff >= 0 && diff <= 2 * 60 * 60 * 1000) {
           const notifiedNote: YaadNote = {
             ...note,
@@ -190,7 +303,7 @@ export default function App() {
                 body: note.description || s.reminderAlertHeading,
               });
             } catch {
-              // ignore notification error in sandboxed iframes
+              // ignore
             }
           }
           break;
@@ -747,6 +860,8 @@ export default function App() {
               settings={settings}
               notesCount={notes.length}
               notificationPermission={notifPerm}
+              user={currentUser}
+              isDriveSyncing={isDriveSyncing}
               onChangeLanguage={(lang: Language) => updateSettings({ language: lang })}
               onEnableNotifications={handleEnableNotifications}
               onTestAlert={handleTestAlert}
@@ -757,6 +872,10 @@ export default function App() {
               }}
               onDownloadBackup={handleDownloadBackup}
               onRestoreBackupFile={handleRestoreBackupFile}
+              onGoogleDriveSignIn={handleGoogleDriveSignIn}
+              onGoogleDriveSignOut={handleGoogleDriveSignOut}
+              onUploadToDrive={handleUploadToDrive}
+              onRestoreFromDrive={handleRestoreFromDrive}
             />
           </div>
         )}
