@@ -1,0 +1,6 @@
+{
+  "name": "Yaad Saathi",
+  "description": "Simple voice notes, photo memories, smart reminders, and note-grounded Q&A in Hindi, Hinglish, and English.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
